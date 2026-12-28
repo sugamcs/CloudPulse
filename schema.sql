@@ -1,0 +1,17 @@
+CREATE TABLE IF NOT EXISTS websites (
+    id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    url TEXT NOT NULL UNIQUE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS monitoring_results (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    website_id INTEGER NOT NULL REFERENCES websites(id),
+    final_url TEXT,
+    status_code INTEGER,
+    reachable BOOLEAN,
+    latency_ms DOUBLE PRECISION,
+    redirect_count INTEGER,
+    message TEXT,
+    checked_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);

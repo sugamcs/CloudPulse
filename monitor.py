@@ -1,74 +1,150 @@
 import requests
 import time
 
+from urllib.parse import urljoin
+from validator import validate_url
+
+
+MAX_REDIRECTS = 5
+
+REDIRECT_CODES = (301, 302, 303, 307, 308)
+
 
 def request_checker(url):
-    start_time = time.perf_counter()
 
-    try:
-        request_one = requests.get(url, timeout=5.0)
-        code = request_one.status_code
-        elapsed = (time.perf_counter() - start_time) * 1000
+    original_url = url
+    current_url = url
+    redirect_count = 0
 
-        if code in range(200, 300):
-            message = "Successful request"
-        elif code in range(300, 400):
-            message = "Redirection"
-        elif code in range(400, 500):
-            message = "Client error"
-        elif code in range(500, 600):
-            message = "Server error"
-        else:
-            message = "Unknown status code"
+    start = time.perf_counter()
+
+    def build_result(status_code, reachable, message):
+
+        latency = round(
+            (time.perf_counter() - start) * 1000, 2
+        )
 
         return {
-            "url": url,
-            "status_code": code,
-            "reachable": True,
-            "latency_ms": round(elapsed, 2),
+            "url": original_url,
+            "final_url": current_url,
+            "status_code": status_code,
+            "reachable": reachable,
+            "latency_ms": latency,
+            "redirect_count": redirect_count,
             "message": message
         }
 
-    except requests.exceptions.Timeout:
-        elapsed = (time.perf_counter() - start_time) * 1000
+    try:
+        with requests.Session() as session:
 
-        return {
-            "url": url,
-            "status_code": None,
-            "reachable": None,
-            "latency_ms": round(elapsed, 2),
-            "message": "Timeout"
-        }
+            session.trust_env = False
+
+            while True:
+
+                if not validate_url(current_url):
+
+                    if redirect_count == 0:
+                        return build_result(
+                            None,
+                            None,
+                            "Invalid or prohibited URL"
+                        )
+
+                    return build_result(
+                        None,
+                        None,
+                        "Redirect destination prohibited"
+                    )
+
+                with session.get(
+                    current_url,
+                    timeout=5,
+                    allow_redirects=False,
+                    stream=True
+                ) as response:
+
+                    status_code = response.status_code
+
+                    if status_code in REDIRECT_CODES:
+
+                        location = response.headers.get("Location")
+
+                        if not location:
+                            return build_result(
+                                status_code,
+                                True,
+                                "Missing redirect location"
+                            )
+
+                        if redirect_count >= MAX_REDIRECTS:
+                            return build_result(
+                                status_code,
+                                True,
+                                "Too many redirects"
+                            )
+
+                        current_url = urljoin(
+                            current_url, location
+                        )
+
+                        redirect_count += 1
+
+                        continue
+
+                    if 200 <= status_code < 300:
+                        message = "Website is healthy"
+
+                    elif 300 <= status_code < 400:
+                        message = "Redirection"
+
+                    elif 400 <= status_code < 500:
+                        message = "Client error"
+
+                    elif 500 <= status_code < 600:
+                        message = "Server error"
+
+                    else:
+                        message = "Unknown status"
+
+                    return build_result(
+                        status_code,
+                        True,
+                        message
+                    )
+
+    except requests.exceptions.Timeout:
+        return build_result(
+            None,
+            None,
+            "Request timed out"
+        )
 
     except requests.exceptions.ConnectionError:
-        elapsed = (time.perf_counter() - start_time) * 1000
+        return build_result(
+            None,
+            False,
+            "Connection failed"
+        )
 
-        return {
-            "url": url,
-            "status_code": None,
-            "reachable": False,
-            "latency_ms": round(elapsed, 2),
-            "message": "Connection failed"
-        }
+    except (requests.exceptions.RequestException, ValueError):
+        return build_result(
+            None,
+            None,
+            "Request failed"
+        )
 
 
 def main():
-    url_input = input("Enter the URL: ").strip()
+    url = input("Enter URL: ").strip()
 
-    if not url_input:
-        print("Please enter a valid URL")
+    if not url:
+        print("Please enter a URL")
         return
 
-    if not url_input.startswith(("https://", "http://")):
-        url_input = "https://" + url_input
+    if "://" not in url:
+        url = "https://" + url
 
-    result = request_checker(url_input)
-
-    print("Website:", result["url"])
-    print("Status code:", result["status_code"])
-    print("Reachable:", result["reachable"])
-    print("Response time:", result["latency_ms"], "ms")
-    print("Message:", result["message"])
+    print(request_checker(url))
 
 
 if __name__ == "__main__":
